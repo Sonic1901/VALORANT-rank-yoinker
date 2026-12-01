@@ -215,7 +215,7 @@ try:
 
         return playerRank, previousPlayerRank, ppstats
 
-    print("\nvRY Mobile", color(f"- {get_ip()}:{cfg.port}", fore=(255, 127, 80)))
+    print("\nvRY Mobile", color(f"- {get_ip()}:{Server.port or cfg.port}", fore=(255, 127, 80)))
 
     print(
         color(

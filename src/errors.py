@@ -9,16 +9,15 @@ class Error:
         self.acc_manager = acc_manager
 
     def PortError(self, port):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind(("127.0.0.1", port))
-        print("""vRY is being blocked by the firewall!!
-        - Check your firewall settings and whitelist the program / disable firewall
-        - Try Restarting vRY and/or VALORANT, if non works try restarting your computer
-        - If you have a slower internet connection, changing the value of cooldown located in config.json to 0 or any number greater than 1 may help.
-        - If that doesn't work then changing the port number located in config.json file may work.
-        - If all the above mentioned steps does not work, please join the support server!.
+        # Called only after every candidate port failed to bind, so report it
+        # instead of re-binding (which used to raise and crash the backend).
+        print(f"""vRY could not open a local port for its window (tried {port} and the ports after it).
+        - Another program may be using these ports, or Windows may have reserved them.
+        - Restart your computer, then start vRY again.
+        - If that doesn't work, change "port" in config.json to a number like 23456.
+        - If all the above mentioned steps do not work, please join the support server!
         """)
-        self.log("Port is being blocked by the firewall or in use by another application")
+        self.log(f"Could not bind a websocket port starting from {port}")
 
     def LockfileError(self, path, ignoreLockfile=False):
         #ignoring lockfile is for when lockfile exists but it's not really valid, (local endpoints are not initialized yet)

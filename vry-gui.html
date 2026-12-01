@@ -771,9 +771,27 @@ function handleMatchLoadout(data) {
 
 // ── WebSocket connection ──────────────────────────────────────────────────────
 let ws, reconnectTimer, reconnectDelay = 2000;
+const DEFAULT_WS_PORT = 1100;
 
-function connect() {
-  try { ws = new WebSocket('ws://localhost:1100'); }
+// The backend falls back to another port when its configured one is taken or
+// reserved by Windows, so ask the launcher which port it actually bound.
+async function getBackendPort() {
+  const fromUrl = parseInt(new URLSearchParams(location.search).get('port'), 10);
+  if (fromUrl > 0) return fromUrl;
+  if (window.pywebview?.api?.get_ws_port) {
+    try {
+      const port = await window.pywebview.api.get_ws_port();
+      return port > 0 ? port : null;  // null: backend hasn't bound a port yet
+    } catch (_) { return null; }
+  }
+  return DEFAULT_WS_PORT;  // opened outside the launcher
+}
+
+async function connect() {
+  const port = await getBackendPort();
+  if (!port) { setConnected(false); schedule(); return; }
+  document.querySelectorAll('.ws-url').forEach(el => { el.textContent = `ws://localhost:${port}`; });
+  try { ws = new WebSocket(`ws://localhost:${port}`); }
   catch(e) { schedule(); return; }
 
   ws.onopen  = () => { setConnected(true); reconnectDelay=2000; clearTimeout(reconnectTimer); };
@@ -799,6 +817,15 @@ function schedule() {
 // ── Boot ──────────────────────────────────────────────────────────────────────
 (async () => {
   render();
+  // pywebview injects its API shortly after load; wait for it briefly so the
+  // first attempt uses the real backend port instead of the default.
+  // (A wrong first guess is harmless: the reconnect asks again.)
+  if (!window.pywebview?.api) {
+    await new Promise(resolve => {
+      window.addEventListener('pywebviewready', resolve, { once: true });
+      setTimeout(resolve, 1500);
+    });
+  }
   connect();
   await loadRankIcons();
   render();

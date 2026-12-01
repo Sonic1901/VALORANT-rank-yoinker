@@ -66,6 +66,13 @@ class TrackerApi:
     def get_tracker_url(self):
         return os.environ.get("VRY_TRACKER_URL", "")
 
+    def get_ws_port(self):
+        # Set by the backend once it has bound a port; 0 means not ready yet.
+        try:
+            return int(os.environ.get("VRY_WS_PORT", "0"))
+        except ValueError:
+            return 0
+
     def refresh(self):
         request_menu_check()
         return True
@@ -84,8 +91,12 @@ def wait_for_backend(timeout=30):
     import socket
     deadline = time.time() + timeout
     while time.time() < deadline:
+        port = TrackerApi().get_ws_port()
+        if not port:
+            time.sleep(0.5)
+            continue
         try:
-            with socket.create_connection(("127.0.0.1", 1100), timeout=1):
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
                 return True
         except OSError:
             time.sleep(0.5)

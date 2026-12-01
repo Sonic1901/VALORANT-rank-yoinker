@@ -2,6 +2,7 @@ import functools
 import json
 import logging
 import os
+import socket
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -58,25 +59,95 @@ def _resolve_docs_dir():
     return None
 
 
+DEFAULT_PORT = 1100
+# How many ports after the configured one to try before letting Windows pick.
+PORT_FALLBACK_SPAN = 20
+
+
+class _ExclusiveWebsocketServer(WebsocketServer):
+    """WebsocketServer that refuses to share its port.
+
+    The stock server sets SO_REUSEADDR, which on Windows lets a bind succeed
+    on a port another program is already using. Claim the port exclusively
+    instead, so a busy port fails the bind and the next candidate is tried.
+    """
+
+    allow_reuse_address = False
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
+def _candidate_ports(configured_port):
+    """Configured port first, then the next few, then 0 (any free port)."""
+    try:
+        start = int(configured_port)
+    except (TypeError, ValueError):
+        start = DEFAULT_PORT
+    if not 1 <= start <= 65535:
+        start = DEFAULT_PORT
+    ports = [p for p in range(start, start + PORT_FALLBACK_SPAN + 1) if p <= 65535]
+    ports.append(0)
+    return ports
+
+
 class Server:
     def __init__(self, log, Error):
         self.Error = Error
         self.log = log
         self.lastMessages = {}
+        self.server = None
+        self.port = None
         self.docs_server = None
         self.docs_port = None
 
-    def start_server(self):
+    def _read_configured_port(self):
         try:
             with open(os.path.join(os.getenv("APPDATA"), "vry", "config.json"), "r") as conf:
-                port = json.load(conf)["port"]
-            self.server = WebsocketServer(host="0.0.0.0", port=port)
-            # server = websocket.WebSocketApp("wss://localhost:1100", on_open=on_open, on_message=on_message, on_close=on_close)
-            self.server.set_fn_new_client(self.handle_new_client)
-            self.server.run_forever(threaded=True)
-        except Exception:
-            self.Error.PortError(port)
+                return json.load(conf).get("port", DEFAULT_PORT)
+        except Exception as exc:
+            self.log(f"could not read port from config.json ({exc}); using {DEFAULT_PORT}")
+            return DEFAULT_PORT
+
+    def _bind_websocket_server(self, configured_port):
+        """Bind the first usable port, or return None if none can be opened.
+
+        On some PCs Windows reserves port ranges for Hyper-V/WSL/Docker, or
+        hands low ports to other apps' outgoing connections, so the configured
+        port can be unavailable through no fault of vRY's.
+        """
+        for candidate in _candidate_ports(configured_port):
+            try:
+                server = _ExclusiveWebsocketServer(host="0.0.0.0", port=candidate)
+            except OSError as exc:
+                self.log(f"websocket port {candidate or 'auto'} unavailable: {exc}")
+                continue
+            if server.port != configured_port:
+                self.log(
+                    f"configured port {configured_port} unavailable; "
+                    f"using port {server.port} instead"
+                )
+            return server
+        return None
+
+    def start_server(self):
+        configured_port = self._read_configured_port()
+        server = self._bind_websocket_server(configured_port)
+        if server is None:
+            self.Error.PortError(configured_port)
             return
+
+        self.server = server
+        self.port = server.port
+        # The GUI and the launcher read this to find the backend.
+        os.environ["VRY_WS_PORT"] = str(self.port)
+        self.server.set_fn_new_client(self.handle_new_client)
+        self.server.run_forever(threaded=True)
+        self.log(f"websocket server listening on port {self.port}")
+        port = self.port
 
         # The tracker HTTP server is optional.  A problem locating/serving the
         # static UI must not make the working websocket server look like a port
@@ -142,10 +213,16 @@ class Server:
                 self.send_message(self.lastMessages[key])
 
     def send_message(self, message):
+        if self.server is None:
+            return
         self.server.send_message_to_all(message)
 
     def send_payload(self, type, payload):
         payload["type"] = type
         msg_str = json.dumps(payload)
         self.lastMessages[type] = msg_str
+        # Without a websocket server there is no one to send to; keep running
+        # so the terminal output still works instead of crashing mid-match.
+        if self.server is None:
+            return
         self.server.send_message_to_all(msg_str)
