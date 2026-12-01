@@ -178,8 +178,10 @@ class Requests:
 
         script = os.path.join(update_root, "updatescript.bat")
         args = [staging_root, install_root, update_root]
+        cmd_params = Requests._update_script_cmd_params(script, args)
         if Requests._is_writable_dir(install_root):
-            subprocess.Popen([script, *args])
+            # Pass the command line verbatim; a list would be re-quoted.
+            subprocess.Popen(f'cmd.exe {cmd_params}')
             return True
 
         # Installer builds live under Program Files, which normal users cannot
@@ -187,7 +189,7 @@ class Requests:
         import ctypes
 
         result = ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", script, subprocess.list2cmdline(args), update_root, 0
+            None, "runas", "cmd.exe", cmd_params, update_root, 0
         )
         if result <= 32:
             print(
@@ -198,6 +200,19 @@ class Requests:
             )
             return False
         return True
+
+    @staticmethod
+    def _update_script_cmd_params(script, args):
+        """Build cmd.exe arguments that run the update script with its paths intact.
+
+        Running a .bat directly makes Windows use `cmd.exe /C "%1" %*`. With more
+        than two quote characters on that line (for example when the install
+        folder is "C:\\Program Files (x86)\\..."), cmd strips the wrong quotes and
+        the script never starts. /S plus one outer pair of quotes makes cmd strip
+        only that outer pair, leaving every quoted path as it was.
+        """
+        quoted = " ".join(f'"{part}"' for part in (script, *args))
+        return f'/d /s /c "{quoted}"'
 
     @staticmethod
     def _is_writable_dir(path):

@@ -1,6 +1,7 @@
 ## VALORANT Rank Yoinker 0.1.4
 
-This maintenance release fixes the window staying on **DISCONNECTED** on some PCs.
+This maintenance release fixes the window staying on **DISCONNECTED** on some PCs
+and fixes automatic updates not installing.
 
 ### Changes
 
@@ -12,11 +13,14 @@ This maintenance release fixes the window staying on **DISCONNECTED** on some PC
   port error.
 - The **vRY Mobile** line now shows the port actually in use. If port 1100 was
   unavailable, this port can change between launches.
+- Fixes automatic updates downloading but never installing for installs under
+  `C:\Program Files (x86)`, and for Windows usernames that contain a space.
 
 ### Upgrading
 
-Installs from 0.1.3 update automatically. If you are on 0.1.1 or 0.1.2 and used
-the installer, download and run `vry-0.1.4-setup.exe` once.
+The updater in earlier versions downloads updates but cannot install them.
+If you used the installer, download and run `vry-0.1.4-setup.exe` once.
+Future updates will then install automatically.
 
 ### Downloads
 
